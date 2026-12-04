@@ -1,6 +1,7 @@
 #include "stm32f4xx_hal.h"
 #include <stdbool.h>
 #include <stdio.h>
+#include <math.h>
 #include "sma.h"
 
 #define GPIO_PORT GPIOA
@@ -8,19 +9,34 @@
 #define LDR_PIN GPIO_PIN_0
 #define LED_ACTIVE_HIGH 1
 
-#define VALUES_COUNT 10
-#define TH_DARK 2100  /* filtered value below this  -> dark, LED ON  */
-#define TH_LIGHT 2700 /* filtered value above this  -> light, LED OFF */
+#define TH_DARK 2100
+#define TH_LIGHT 2700
+
+#define LDR_PERIOD_MS 20U   /* 50 Hz */
+#define VREF_PERIOD_MS 100U /* 10 Hz */
+
+/* ---------- VREFINT calibration ----------
+ *   VDDA [mV] = 3300 * VREFINT_CAL / VREFINT_DATA
+ *   Vin  [mV] = raw * VDDA / 4095
+ * VREFINT_CAL: factory value measured at VDDA = 3.3 V, 30 C
+ * (STM32F411: address 0x1FFF7A2A, check the datasheet table).
+ */
+#define VDDA_NOMINAL_MV 3300U
+#define VREFINT_AVG_N 8 /* average of the last N VREFINT samples, 1 = no averaging */
 
 /* ---------- globals (shared with ISR context) ---------- */
 ADC_HandleTypeDef hadc1;
 TIM_HandleTypeDef htim2;
+TIM_HandleTypeDef htim5;
 UART_HandleTypeDef huart2;
 
-sma_t sma;
-
+volatile uint16_t g_raw = 0;
 volatile bool g_new = false;
 volatile bool g_dark = false;
+volatile uint16_t g_vdda_mv = VDDA_NOMINAL_MV; /* updated by the injected-group interrupt */
+volatile uint32_t g_inj_raw = 2000;
+
+sma_t sma;
 
 /* ---------- helpers ---------- */
 static void led_set(int on)
@@ -42,7 +58,7 @@ static void GPIO_Init(void)
     HAL_GPIO_Init(GPIO_PORT, &g);
     led_set(0);
 
-    g.Pin = GPIO_PIN_2; // uart
+    g.Pin = GPIO_PIN_2; /* USART2 TX */
     g.Mode = GPIO_MODE_AF_PP;
     g.Pull = GPIO_PULLUP;
     g.Speed = GPIO_SPEED_FREQ_VERY_HIGH;
@@ -95,47 +111,43 @@ static void ADC_Init(void)
     ch.SamplingTime = ADC_SAMPLETIME_480CYCLES;
     HAL_ADC_ConfigChannel(&hadc1, &ch);
 
+    ADC_InjectionConfTypeDef inj = {0};
+
+    inj.InjectedChannel = ADC_CHANNEL_VREFINT;
+    inj.InjectedRank = ADC_INJECTED_RANK_1;
+    inj.InjectedNbrOfConversion = 1;
+    inj.InjectedSamplingTime = ADC_SAMPLETIME_480CYCLES;
+    inj.InjectedOffset = 0;
+    inj.InjectedDiscontinuousConvMode = DISABLE;
+    inj.AutoInjectedConv = DISABLE;
+    inj.ExternalTrigInjecConvEdge = ADC_EXTERNALTRIGINJECCONVEDGE_RISING;
+    inj.ExternalTrigInjecConv = ADC_EXTERNALTRIGINJECCONV_T5_TRGO;
+    HAL_ADCEx_InjectedConfigChannel(&hadc1, &inj);
+
     HAL_NVIC_SetPriority(ADC_IRQn, 2, 0);
     HAL_NVIC_EnableIRQ(ADC_IRQn);
 }
 
-static void TIM2_Init(void)
+/* Generic helper: timer that only produces a TRGO pulse on every update event. */
+static void TimerTrgo_Init(TIM_HandleTypeDef *h, TIM_TypeDef *inst, uint32_t period_ms)
 {
-    __HAL_RCC_TIM2_CLK_ENABLE();
+    h->Instance = inst;
+    h->Init.Prescaler = 16000 - 1; /* 16 MHz / 16000 = 1 kHz */
+    h->Init.CounterMode = TIM_COUNTERMODE_UP;
+    h->Init.Period = period_ms - 1; /* 1 kHz / period_ms */
+    h->Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
+    h->Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
+    HAL_TIM_Base_Init(h);
 
-    htim2.Instance = TIM2;
-    htim2.Init.Prescaler = 16000 - 1; /* 16 MHz / 16000 = 1 kHz */
-    htim2.Init.CounterMode = TIM_COUNTERMODE_UP;
-    htim2.Init.Period = 20 - 1; /* 1 kHz / 20 = 50 Hz */
-    htim2.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
-    htim2.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
-    HAL_TIM_Base_Init(&htim2);
-
-    __HAL_TIM_CLEAR_FLAG(&htim2, TIM_FLAG_UPDATE);
+    __HAL_TIM_CLEAR_FLAG(h, TIM_FLAG_UPDATE);
 
     TIM_MasterConfigTypeDef m = {0};
     m.MasterOutputTrigger = TIM_TRGO_UPDATE;
     m.MasterSlaveMode = TIM_MASTERSLAVEMODE_DISABLE;
-    HAL_TIMEx_MasterConfigSynchronization(&htim2, &m);
-    __HAL_TIM_CLEAR_FLAG(&htim2, TIM_FLAG_UPDATE);
-    HAL_TIM_Base_Start(&htim2);
+    HAL_TIMEx_MasterConfigSynchronization(h, &m);
+    __HAL_TIM_CLEAR_FLAG(h, TIM_FLAG_UPDATE);
+    HAL_TIM_Base_Start(h);
 }
-
-static void On_New_Value(ADC_HandleTypeDef *hadc)
-{
-    uint16_t raw_value = (uint16_t)HAL_ADC_GetValue(hadc);
-    uint32_t sma_value = SMA_Get(&sma, raw_value);
-    printf("sma value %d \n", sma_value);
-
-    if (!g_dark && sma_value < TH_DARK) {
-        g_dark = true;
-        led_set(1);
-    }
-    else if (g_dark && sma_value > TH_LIGHT) {
-        g_dark = false;
-        led_set(0);
-    }
-} 
 
 void Error_Handler(void);
 
@@ -144,19 +156,39 @@ int main(void)
     HAL_Init();
     GPIO_Init();
     UART2_Init();
-    TIM2_Init();
+
+    __HAL_RCC_TIM2_CLK_ENABLE();
+    __HAL_RCC_TIM5_CLK_ENABLE();
+    TimerTrgo_Init(&htim2, TIM2, LDR_PERIOD_MS);
+    TimerTrgo_Init(&htim5, TIM5, VREF_PERIOD_MS);
     ADC_Init();
-    
+
     setvbuf(stdout, NULL, _IONBF, 0); /* no buffering: text appears immediately */
 
-    HAL_ADC_Start_IT(&hadc1);
+    HAL_ADC_Start_IT(&hadc1);           /* regular group: EOC interrupt on every TIM2 TRGO */
+    HAL_ADCEx_InjectedStart_IT(&hadc1); /* injected group: JEOC interrupt on every TIM5 TRGO */
 
-    SMA_Init(&sma, &hadc1);
+    uint32_t value = HAL_ADCEx_InjectedGetValue(&hadc1, ADC_INJECTED_RANK_1);
+    SMA_Init(&sma, value);
 
-    while (1) {
-        if (g_new) {
-            On_New_Value(&hadc1);
+    while (1)
+    {
+        if (g_new)
+        {
+            uint16_t raw = g_raw;
+            uint32_t vdda = g_vdda_mv;
             g_new = false;
+
+            uint32_t before = raw * VDDA_NOMINAL_MV / 4095u;
+            uint32_t after = raw * vdda / 4095u;
+            int diff = (int)after - (int)before;
+            float diffPercent = (float)diff / 4095 * 100.0;
+            int intPercent = (int)diffPercent;
+            int fractPercent = fabs(100 * (diffPercent - intPercent));
+
+                printf("raw=%u injected=%u vdda=%u mV  before=%u mV  after=%u mV  diff=%d mV percent=%d.%d %%\r\n",
+                       (unsigned)raw, (unsigned)g_inj_raw, (unsigned)vdda, (unsigned)before, (unsigned)after,
+                       diff, intPercent, fractPercent);
         }
     }
 }
@@ -181,15 +213,40 @@ extern "C"
 
     void ADC_IRQHandler(void)
     {
-        HAL_ADC_IRQHandler(&hadc1); /* calls HAL_ADC_ConvCpltCallback */
+        HAL_ADC_IRQHandler(&hadc1);
     }
 
     /* ---------------- Callbacks ---------------- */
 
     void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef *hadc)
     {
-        if (ADC1 == hadc->Instance) {
+        if (ADC1 == hadc->Instance)
+        {
+            g_raw = (uint16_t)HAL_ADC_GetValue(hadc);
             g_new = true;
+
+            if (!g_dark && g_raw < TH_DARK)
+            {
+                g_dark = true;
+                led_set(1);
+            }
+            else if (g_dark && g_raw > TH_LIGHT)
+            {
+                g_dark = false;
+                led_set(0);
+            }
+        }
+    }
+
+    void HAL_ADCEx_InjectedConvCpltCallback(ADC_HandleTypeDef *hadc)
+    {
+        if (ADC1 == hadc->Instance)
+        {
+            uint32_t value = HAL_ADCEx_InjectedGetValue(hadc, ADC_INJECTED_RANK_1);
+            SMA_Update(&sma, value);
+            g_inj_raw = SMA_Get(&sma);
+
+            g_vdda_mv = VDDA_NOMINAL_MV * (*VREFINT_CAL_ADDR) / g_inj_raw;
         }
     }
 

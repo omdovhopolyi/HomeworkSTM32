@@ -1,23 +1,27 @@
 #include "sma.h"
 
-void SMA_Init(sma_t* sma, ADC_HandleTypeDef *hadc)
+void SMA_Init(sma_t* sma, uint32_t value)
 {
-    uint32_t raw = (uint16_t)HAL_ADC_GetValue(hadc);
-
     sma->sum = 0;
 
     for (uint8_t i = 0; i < SMA_VALUES_COUNT; i++) {
-        sma->values[i] = raw;
-        sma->sum += raw;
+        sma->values[i] = value;
+        sma->sum += value;
     }
+
+    sma->inited = true;
 }
 
-uint32_t SMA_Get(sma_t* sma, uint32_t value)
+void SMA_Update(sma_t* sma, uint32_t value)
 {
     sma->sum -= sma->values[sma->index];
     sma->sum += value;
     sma->values[sma->index] = value;
-    sma->index = (uint8_t)((sma->index + 1u) & SMA_INDEX_MASK);
+    sma->index++;
+    sma->index %= SMA_VALUES_COUNT;
+}
 
+uint32_t SMA_Get(sma_t* sma)
+{
     return sma->sum / SMA_VALUES_COUNT;
 }
