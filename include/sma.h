@@ -5,8 +5,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-#define SMA_VALUES_COUNT 15
-#define SMA_INDEX_MASK SMA_VALUES_COUNT
+#define SMA_VALUES_COUNT 10
 
 typedef struct sma_t
 {

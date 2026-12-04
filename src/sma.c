@@ -17,7 +17,8 @@ uint32_t SMA_Get(sma_t* sma, uint32_t value)
     sma->sum -= sma->values[sma->index];
     sma->sum += value;
     sma->values[sma->index] = value;
-    sma->index = (uint8_t)((sma->index + 1u) & SMA_INDEX_MASK);
+    sma->index++;
+    sma->index %= SMA_VALUES_COUNT;
 
     return sma->sum / SMA_VALUES_COUNT;
 }
