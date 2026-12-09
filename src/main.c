@@ -33,6 +33,7 @@ UART_HandleTypeDef huart2;
 volatile uint16_t g_raw = 0;
 volatile bool g_new = false;
 volatile bool g_dark = false;
+volatile bool g_sma_inited = false;
 volatile uint16_t g_vdda_mv = VDDA_NOMINAL_MV; /* updated by the injected-group interrupt */
 volatile uint32_t g_inj_raw = 2000;
 
@@ -168,9 +169,6 @@ int main(void)
     HAL_ADC_Start_IT(&hadc1);           /* regular group: EOC interrupt on every TIM2 TRGO */
     HAL_ADCEx_InjectedStart_IT(&hadc1); /* injected group: JEOC interrupt on every TIM5 TRGO */
 
-    uint32_t value = HAL_ADCEx_InjectedGetValue(&hadc1, ADC_INJECTED_RANK_1);
-    SMA_Init(&sma, value);
-
     while (1)
     {
         if (g_new)
@@ -243,7 +241,14 @@ extern "C"
         if (ADC1 == hadc->Instance)
         {
             uint32_t value = HAL_ADCEx_InjectedGetValue(hadc, ADC_INJECTED_RANK_1);
-            SMA_Update(&sma, value);
+            if (!g_sma_inited) {
+                g_sma_inited = true;
+                SMA_Init(&sma, value);
+            }
+            else {
+                SMA_Update(&sma, value);
+            }
+
             g_inj_raw = SMA_Get(&sma);
 
             g_vdda_mv = VDDA_NOMINAL_MV * (*VREFINT_CAL_ADDR) / g_inj_raw;
