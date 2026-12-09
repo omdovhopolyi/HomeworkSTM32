@@ -11,16 +11,17 @@
 #define PWM_PSC 16U
 #define PWM_ARR (TIM_TICK_HZ / PWM_FREQ_HZ - 1U)
 
-#define NOTE_E7  2637
-#define NOTE_C7  2093
-#define NOTE_G7  3136
-#define NOTE_G6  1568
-#define NOTE_E6  1319
-#define NOTE_A6  1760
-#define NOTE_B6  1976
-#define NOTE_AS6 1865
-#define NOTE_F7  2794
-#define NOTE_D7  2349
+#define NOTE_E5  659
+#define NOTE_C5  523
+#define NOTE_G5  784
+#define NOTE_G4  392
+#define NOTE_E4  330
+#define NOTE_A4  440
+#define NOTE_B4  494
+#define NOTE_AS4 466
+#define NOTE_A5  880
+#define NOTE_F5  698
+#define NOTE_D5  587
 #define REST     0
 
 /* ---------- globals (shared with ISR context) ---------- */
@@ -127,48 +128,62 @@ int main(void)
 
     while (1)
     {
-        play_note(NOTE_E7, 120);
-        play_note(NOTE_E7, 120);
+        play_note(NOTE_E5, 120);
+        play_note(NOTE_E5, 120);
         play_note(REST, 120);
-        play_note(NOTE_E7, 120);
+        play_note(NOTE_E5, 120);
         play_note(REST, 120);
-        play_note(NOTE_C7, 120);
-        play_note(NOTE_E7, 120);
+        play_note(NOTE_C5, 120);
+        play_note(NOTE_E5, 120);
         play_note(REST, 120);
-        play_note(NOTE_G7, 240);
+        play_note(NOTE_G5, 240);
         play_note(REST, 240);
-        play_note(NOTE_G6, 240); 
+        play_note(NOTE_G4, 240); 
         play_note(REST, 240);
-        play_note(NOTE_C7, 180);
+        play_note(NOTE_C5, 180);
         play_note(REST, 120);
-        play_note(NOTE_G6, 180);
+        play_note(NOTE_G4, 180);
         play_note(REST, 120);
-        play_note(NOTE_E6, 180);
+        play_note(NOTE_E4, 180);
         play_note(REST, 120);
-        play_note(NOTE_A6, 150);
-        play_note(NOTE_B6, 150);
-        play_note(NOTE_AS6, 120);
-        play_note(NOTE_A6, 150);
-        play_note(NOTE_G6, 180);
-        play_note(NOTE_E7, 150);
-        play_note(NOTE_G7, 150);
-    //play_note{NOTE_A7_PLACEHOLDER: 2637, 150}
-
-        // play_note(262, 400);
-        // play_note(262, 400); // До, До
-        // play_note(392, 400);
-        // play_note(392, 400); // Соль, Соль
-        // play_note(440, 400);
-        // play_note(440, 400); // Ля, Ля
-        // play_note(392, 800); // Соль (довга)
-
-        // play_note(349, 400);
-        // play_note(349, 400); // Фа, Фа
-        // play_note(330, 400);
-        // play_note(330, 400); // Мі, Мі
-        // play_note(294, 400);
-        // play_note(294, 400); // Ре, Ре
-        // play_note(262, 800); // До (довга)
+        play_note(NOTE_A4, 150);
+        play_note(NOTE_B4, 150);
+        play_note(NOTE_AS4, 120);
+        play_note(NOTE_A4, 150);
+        play_note(NOTE_G4, 180);
+        play_note(NOTE_E5, 150);
+        play_note(NOTE_G5, 150);
+        play_note(NOTE_A5, 240);
+        play_note(NOTE_F5, 120);
+        play_note(NOTE_G5, 120);
+        play_note(REST, 120);
+        play_note(NOTE_E5, 180);
+        play_note(NOTE_C5, 120);
+        play_note(NOTE_D5, 120);
+        play_note(NOTE_B4, 240);
+        play_note(REST, 120);
+        play_note(NOTE_C5, 180);
+        play_note(REST, 120);
+        play_note(NOTE_G4, 180);
+        play_note(REST, 120);
+        play_note(NOTE_E4, 180);
+        play_note(REST, 120);
+        play_note(NOTE_A4, 150);
+        play_note(NOTE_B4, 150);
+        play_note(NOTE_AS4, 120);
+        play_note(NOTE_A4, 150);
+        play_note(NOTE_G4, 150);
+        play_note(NOTE_E5, 150);
+        play_note(NOTE_G5, 150);
+        play_note(NOTE_A5, 240);
+        play_note(NOTE_F5, 120);
+        play_note(NOTE_G5, 120);
+        play_note(REST, 120);
+        play_note(NOTE_E5, 180);
+        play_note(NOTE_C5, 120);
+        play_note(NOTE_D5, 120);
+        play_note(NOTE_B4, 240);
+        play_note(REST, 240);
         HAL_Delay(2000);
     }
 }
