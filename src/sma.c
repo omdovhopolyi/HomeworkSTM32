@@ -12,13 +12,16 @@ void SMA_Init(sma_t* sma, ADC_HandleTypeDef *hadc)
     }
 }
 
-uint32_t SMA_Get(sma_t* sma, uint32_t value)
+void SMA_Update(sma_t* sma, uint32_t value)
 {
     sma->sum -= sma->values[sma->index];
     sma->sum += value;
     sma->values[sma->index] = value;
     sma->index++;
     sma->index %= SMA_VALUES_COUNT;
+}
 
+uint32_t SMA_Get(sma_t* sma)
+{
     return sma->sum / SMA_VALUES_COUNT;
 }

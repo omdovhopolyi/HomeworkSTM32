@@ -21,6 +21,7 @@ sma_t sma;
 
 volatile bool g_new = false;
 volatile bool g_dark = false;
+volatile bool g_sma_inited = false;
 
 /* ---------- helpers ---------- */
 static void led_set(int on)
@@ -123,9 +124,8 @@ static void TIM2_Init(void)
 
 static void On_New_Value(ADC_HandleTypeDef *hadc)
 {
-    uint16_t raw_value = (uint16_t)HAL_ADC_GetValue(hadc);
-    uint32_t sma_value = SMA_Get(&sma, raw_value);
-    printf("sma value %d \n", sma_value);
+    uint32_t sma_value = SMA_Get(&sma);
+    printf("sma value %lu \n", sma_value);
 
     if (!g_dark && sma_value < TH_DARK) {
         g_dark = true;
@@ -150,8 +150,6 @@ int main(void)
     setvbuf(stdout, NULL, _IONBF, 0); /* no buffering: text appears immediately */
 
     HAL_ADC_Start_IT(&hadc1);
-
-    SMA_Init(&sma, &hadc1);
 
     while (1) {
         if (g_new) {
@@ -189,6 +187,15 @@ extern "C"
     void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef *hadc)
     {
         if (ADC1 == hadc->Instance) {
+            if (!g_sma_inited) {
+                SMA_Init(&sma, hadc);
+                g_sma_inited = true;
+                printf("sma inited\n");
+            }
+            else {
+                uint16_t raw_value = (uint16_t)HAL_ADC_GetValue(hadc);
+                SMA_Update(&sma, raw_value);
+            }
             g_new = true;
         }
     }
