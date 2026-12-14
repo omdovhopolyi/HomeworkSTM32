@@ -6,6 +6,7 @@
 #define SERVO_PORT GPIOA
 #define SERVO_PIN GPIO_PIN_1 /* TIM2_CH2, AF1 */
 #define SERVO_PIN_BTN GPIO_PIN_3
+#define SOUND_PIN GPIO_PIN_7
 #define ENC_PORT GPIOB
 #define LED_PIN GPIO_PIN_1
 #define ENC_A_PIN GPIO_PIN_6 /* TIM4_CH1, AF2 */
@@ -15,6 +16,7 @@
 #define SERVO_FREQ_HZ 50U
 #define TIM_TICK_HZ 1000000U /* 16 MHz / PSC 16 = 1 MHz -> 1 tick = 1 us */
 #define PWM_PSC 16U
+#define TIM_FREQ_HZ 16000000U /* 16 MHz */
 #define PWM_ARR (TIM_TICK_HZ / SERVO_FREQ_HZ - 1U) /* 20000 - 1 = 20 ms */
 
 #define SERVO_MIN_US 500U  /* pulse for 0 deg   */
@@ -24,6 +26,9 @@
 #define DEBOUNCE_TIME 50UL
 #define LONG_PRESS 2000UL
 
+#define SOUND_FREQ 440
+#define SOUND_TIME 10
+
 /* ---------- encoder ---------- */
 #define ENC_COUNTS_PER_DETENT 4 /* EC11: 4 counts per click (use 2 if it skips) */
 #define ENC_DEG_PER_DETENT 5    /* servo degrees per click */
@@ -31,6 +36,7 @@
 
 /* ---------- globals ---------- */
 TIM_HandleTypeDef htim2;
+TIM_HandleTypeDef htim3;
 TIM_HandleTypeDef htim4;
 UART_HandleTypeDef huart2;
 
@@ -49,6 +55,13 @@ static void GPIO_Init(void)
     __HAL_RCC_GPIOB_CLK_ENABLE();
 
     GPIO_InitTypeDef g = {0};
+
+    g.Pin = SOUND_PIN;
+    g.Mode = GPIO_MODE_AF_PP;
+    g.Pull = GPIO_NOPULL;
+    g.Speed = GPIO_SPEED_FREQ_LOW;
+    g.Alternate = GPIO_AF2_TIM3;
+    HAL_GPIO_Init(GPIOA, &g);
 
     /*LED*/
     g.Pin = LED_PIN;
@@ -131,6 +144,56 @@ static void TIM2_Init(void)
     HAL_TIM_PWM_Start(&htim2, TIM_CHANNEL_2);
 }
 
+static void TIM3_Init(void)
+{
+    __HAL_RCC_TIM3_CLK_ENABLE();
+
+    htim3.Instance = TIM3;
+    htim3.Init.Prescaler = PWM_PSC - 1; /* 16 MHz / 16 = 1 MHz */
+    htim3.Init.CounterMode = TIM_COUNTERMODE_UP;
+    htim3.Init.Period = PWM_ARR; /* 1 MHz / 1000 = 1 kHz */
+    htim3.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
+    htim3.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
+    HAL_TIM_PWM_Init(&htim3);
+
+    TIM_OC_InitTypeDef oc = {0};
+    oc.OCMode = TIM_OCMODE_PWM1;
+    oc.Pulse = 0;
+    oc.OCPolarity = TIM_OCPOLARITY_HIGH;
+    oc.OCFastMode = DISABLE;
+    HAL_TIM_PWM_ConfigChannel(&htim3, &oc, TIM_CHANNEL_2);
+
+    __HAL_TIM_CLEAR_FLAG(&htim3, TIM_FLAG_UPDATE);
+    HAL_TIM_PWM_Start(&htim3, TIM_CHANNEL_2);
+}
+
+static void set_tone_freq(int freq_hz)
+{
+    if (0 == freq_hz)
+    {
+        HAL_TIM_PWM_Stop(&htim3, TIM_CHANNEL_2);
+        return;
+    }
+
+    uint32_t f_clk = TIM_FREQ_HZ;
+    uint32_t psc = PWM_PSC - 1;
+    uint32_t arr = (f_clk / (psc + 1)) / freq_hz - 1;
+
+    __HAL_TIM_SET_AUTORELOAD(&htim3, arr);
+    __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_2, arr / 2);
+    __HAL_TIM_SET_COUNTER(&htim3, 0);
+    HAL_TIM_PWM_Start(&htim3, TIM_CHANNEL_2);
+}
+
+static void play_note(int frequency_hz, int duration_ms)
+{
+    printf("Note");
+    set_tone_freq(frequency_hz);
+    HAL_Delay(duration_ms);
+    set_tone_freq(0);
+    //HAL_Delay(50);
+}
+
 /* TIM4 in hardware quadrature encoder mode (counts on both edges of A and B) */
 static void TIM4_Encoder_Init(void)
 {
@@ -183,6 +246,7 @@ int main(void)
     GPIO_Init();
     UART2_Init();
     TIM2_Init();
+    TIM3_Init();
     TIM4_Encoder_Init();
 
     setvbuf(stdout, NULL, _IONBF, 0); /* no buffering: text appears immediately */
@@ -203,9 +267,11 @@ int main(void)
 
         if (current_angle < 0) {
             current_angle = 0;
+            play_note(SOUND_FREQ, SOUND_TIME);
         }
         if (current_angle > SERVO_MAX_ANGLE) {
             current_angle = SERVO_MAX_ANGLE;
+            play_note(SOUND_FREQ, SOUND_TIME);
         }
 
         if (current_angle != last_angle) {
